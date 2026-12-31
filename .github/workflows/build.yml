@@ -15,3 +15,12 @@ jobs:
           LOCAL_SRC_FILES := main.cpp $(patsubst $(LOCAL_PATH)/%,%,$(wildcard $(LOCAL_PATH)/aml/mod/*.cpp))
           LOCAL_C_INCLUDES := $(LOCAL_PATH)/aml $(LOCAL_PATH)/aml/mod $(LOCAL_PATH)/aml/include
           LOCAL_CPPFLAGS := -std=c++17
+          LOCAL_LDLIBS := -llog
+          include $(BUILD_SHARED_LIBRARY)
+          MK
+          printf 'APP_ABI := armeabi-v7a\nAPP_PLATFORM := android-21\nAPP_STL := c++_static\n' > jni/Application.mk
+          $ANDROID_NDK_LATEST_HOME/ndk-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DrawDist-32bit
+          path: libs/armeabi-v7a/libDrawDist.so
