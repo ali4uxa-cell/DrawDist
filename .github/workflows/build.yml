@@ -1,0 +1,79 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: AML SDK
+        run: git clone --depth 1 --recursive https://github.com/RusJJ/AndroidModLoader aml
+      - name: SAUtils header
+        run: curl -fsSL -o isautils.h https://github.com/AndroidModLoader/SAUtils/raw/main/isautils.h
+      - name: Source
+        run: |
+          cat > drawdist.cpp <<'EOF'
+          #include <mod/amlmod.h>
+          #include <mod/config.h>
+          #include <android/log.h>
+          #include "isautils.h"
+
+          MYMODCFG(net.ali.drawdist, DrawDist, 1.1, Ali)
+
+          #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "DrawDist", __VA_ARGS__)
+
+          static ISAUtils* sautils = nullptr;
+          static ConfigEntry* pMode = nullptr;
+
+          static const char* names[] = { "Normal", "x1.5", "x2.0" };
+          static const float mults[] = { 1.0f, 1.5f, 2.0f };
+          static int mode = 0;
+
+          static float* pLodScale = nullptr;
+          static void (*orgConstruct)() = nullptr;
+
+          // меняем дальность только на время сбора списка объектов, потом возвращаем
+          static void hkConstruct()
+          {
+              const float saved = *pLodScale;
+              *pLodScale = saved * mults[mode];
+              orgConstruct();
+              *pLodScale = saved;
+          }
+
+          static void OnModeChanged(int, int value, void*)
+          {
+              if (value < 0 || value > 2) return;
+              mode = value;
+              pMode->SetInt(value);
+              cfg->Save();
+          }
+
+          ON_MOD_LOAD()
+          {
+              pMode = cfg->Bind("Mode", 0, "Settings");
+              mode = pMode->GetInt();
+              if (mode < 0 || mode > 2) mode = 0;
+
+              void* game = aml->GetLibHandle("libGTASA.so");
+              if (!game) { LOG("libGTASA.so not found"); return; }
+
+              pLodScale = (float*)aml->GetSym(game, "_ZN9CRenderer15ms_lodDistScaleE");
+              void* fn = (void*)aml->GetSym(game, "_ZN9CRenderer19ConstructRenderListEv");
+              if (!pLodScale || !fn) { LOG("symbols not found"); return; }
+
+              aml->Hook(fn, (void*)hkConstruct, (void**)&orgConstruct);
+
+              sautils = (ISAUtils*)GetInterface("SAUtils");
+              if (!sautils) { LOG("SAUtils not found, no menu"); return; }
+              sautils->AddClickableItem(SetType_Mods, "Draw Distance", mode, 0, 2, names, OnModeChanged);
+          }
+          EOF
+      - name: Compile
+        run: |
+          CXX=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang++
+          $CXX -shared -fPIC -O2 -mthumb -std=c++17 -static-libstdc++ -I. -Iaml -Iaml/mod -Iaml/include \
+            drawdist.cpp aml/mod/*.cpp -llog -o libDrawDist.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DrawDist
+          path: libDrawDist.so
